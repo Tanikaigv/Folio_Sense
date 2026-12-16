@@ -1,38 +1,18 @@
 const mongoose = require("mongoose");
-const Schema = mongoose.Schema;
 
-const userSchema = new Schema({
-    name:{
-        type:String,
-        required:true
-    },
-    surname:{
-        type:String,
-        required:true
-    },
-    email:{
-        type:String,
-        requred:true
-    },
-    issuedBook:{
-        type:mongoose.Schema.Types.ObjectId,    //Foreign Key Relationship
-        required:false
-    },
-    returnDate:{
-        type:String,
-        required:false
-    },
-    subscriptionType:{
-        type:String,
-        required:true
-    },
-    subscriptionDate:{
-        type:String,
-        required:true
-    }
-},
-{
-    timestamps:true
-});
+const userSchema = new mongoose.Schema({
+    name: { type: String, required: true, trim: true, maxlength: 100 },
+    email: { type: String, required: true, unique: true, trim: true, lowercase: true, maxlength: 254 },
+    password: { type: String, required: true, select: false },
+    mobile_no: { type: String, required: true, trim: true, maxlength: 30 },
+    address: { type: String, required: true, trim: true, maxlength: 500 },
+    role: { type: String, enum: ["admin", "owner", "user"], default: "user" },
+    status: { type: String, enum: ["pending", "active", "inactive", "rejected"], default: "active" }
+}, { timestamps: true });
 
-module.exports = mongoose.model("User",userSchema);
+userSchema.set("toJSON", { transform: (_doc, user) => {
+    delete user.password;
+    delete user.__v;
+    return user;
+} });
+module.exports = mongoose.model("User", userSchema);
