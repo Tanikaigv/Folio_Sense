@@ -4,6 +4,38 @@ Read versions from top to bottom. Version 1 describes the current foundation; fu
 
 ## Version 1 — Authentication and account management
 
+### Routes endpoints
+
+Base URL for local development: `http://localhost:8000`. Protected routes require `Authorization: Bearer <token>`. Admin routes additionally require an active account with the `admin` role.
+
+**Authentication**
+
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| POST | `/api/auth/signup` | Public | Create a normal account or submit an admin/owner signup request. |
+| POST | `/api/auth/login` | Public | Authenticate an active account and receive a JWT. |
+| POST | `/api/auth/logout` | Authenticated | Return a logout response; the client must discard its token. |
+
+**Personal user and profile**
+
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/auth/me` | Authenticated | Get the current account's details. |
+| PATCH | `/api/auth/me` | Authenticated | Update the current account's name, mobile number, or address. |
+
+**Admin: signup requests and users**
+
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/signin-requests` | Admin | List pending signup requests. |
+| PATCH | `/api/signin-requests/decision` | Admin | Approve or reject a pending request. |
+| GET | `/admin/users` | Admin | List users. |
+| GET | `/admin/users/:id` | Admin | Get a user by ID. |
+| PATCH | `/admin/users/:id` | Admin | Update a user's profile, role, or status. |
+| DELETE | `/admin/users/:id` | Admin | Delete a user. |
+
+The sections below describe the request bodies and flows for these endpoints.
+
 ### Start and configuration
 
 1. Install with `npm install`; copy `.env.example` to `.env` and set `MONGO_URI`, `JWT_SECRET`, and optionally `PORT` (default `8000`).
@@ -55,3 +87,29 @@ Read versions from top to bottom. Version 1 describes the current foundation; fu
 - `DELETE /admin/users/:id` → permanently deletes the account and returns a success message. Subsequent token checks for that account fail.
 
 Invalid IDs or fields return 400, absent records 404, and duplicate email conflicts 409. `middleware/error-handler.js` also handles malformed JSON (400), oversized bodies (413), and unexpected errors (500). Existing user records from earlier schemas are not automatically migrated.
+
+## Version 2 — Organizations and membership
+
+### Models and signup
+
+- `models/organization-model.js` stores `org_name`, `org_details`, `address`, `contact_no`, `owner_id` (User ObjectId) and timestamps. `models/user-model.js` adds `org_id`, an array of Organization ObjectId references; existing accounts without organizations remain valid.
+- `models/org-request-model.js` stores `org_id`, server-derived `owner_id`, optional existing `user_id`, applicant name, email, hidden password hash for new applicants, mobile number, address, and `Pending`, `Accepted` or `Rejected` status. A partial unique index prevents duplicate pending requests for the same email and organization.
+- `POST /api/auth/signup`: an owner request now requires `organization: { org_name, org_details, address, contact_no }`. Admin approval creates the owner and organization in the same transaction and adds the organization ID to the owner's `org_id` array. Existing owner requests created before this change can lack organization details and are not migrated automatically.
+- Normal signup optionally accepts `org_id`. With an organization it creates an `org_requests` Pending record, no user and no token; without one Version 1 normal signup remains unchanged. An existing signed-in account can request additional memberships with the join route below.
+
+### Organization endpoints
+
+`routes/organizations.js` and `controllers/organization-controller.js` implement the following. Protected requests use the existing bearer authentication; owner routes additionally check both the `owner` role and the organization's `owner_id` in MongoDB.
+
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/organizations` | Public | List organization IDs and names for signup. |
+| GET | `/api/organizations/mine` | Authenticated | List the current user's organizations for selection. |
+| POST | `/api/organizations/:orgId/join` | Authenticated | Request membership for the current account. |
+| GET | `/api/organizations/:orgId/requests` | Organization owner | List that organization's pending requests. |
+| PATCH | `/api/organizations/:orgId/requests/:requestId` | Organization owner | Body `{ "decision": "approved" | "rejected" }`. |
+| GET | `/api/organizations/:orgId/members` | Organization owner | List normal users belonging to that organization. |
+| PATCH | `/api/organizations/:orgId/members/:userId` | Organization owner | Update only `name`, `mobile_no`, and `address`. |
+| DELETE | `/api/organizations/:orgId/members/:userId` | Organization owner | Remove that organization's membership; do not delete the account. |
+
+Approval or rejection atomically changes the Pending request in a MongoDB transaction and clears its password hash. Approval creates an active user with the organization for a new applicant, or adds the organization to an existing active account. An owner cannot manage another owner's organization. Member profile fields are account-wide, so edits are visible across all of that user's organizations. MongoDB transactions require Atlas or another transaction-capable deployment. The owner and member book sections are placeholders; no book routes have been added.

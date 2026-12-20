@@ -1,0 +1,14 @@
+const express = require('express');
+const auth = require('../middleware/auth');
+const c = require('../controllers/organization-controller');
+const router = express.Router();
+router.get('/', c.list);
+router.post('/', auth, c.create);
+router.get('/mine', auth, c.mine);
+router.post('/:orgId/join', auth, c.loadOrganization, c.join);
+router.get('/:orgId/requests', auth, c.loadOrganization, c.requireOwner, c.requests);
+router.patch('/:orgId/requests/:requestId', auth, c.loadOrganization, c.requireOwner, c.decide);
+router.get('/:orgId/members', auth, c.loadOrganization, c.requireOwner, c.members);
+router.patch('/:orgId/members/:userId', auth, c.loadOrganization, c.requireOwner, c.updateMember);
+router.delete('/:orgId/members/:userId', auth, c.loadOrganization, c.requireOwner, c.removeMember);
+module.exports = router;
