@@ -8,6 +8,7 @@ const app = express();
 app.use(express.json({ limit: '16kb' }));
 app.use('/api/auth', authRouter);
 app.use('/api/organizations', require('./routes/organizations'));
+app.use('/api/public-books', require('./routes/public-books'));
 app.use('/api/signin-requests', require('./routes/signin-requests'));
 app.use('/admin', require('./routes/admin-users'));
 app.use((req, res) => res.status(404).json({ success: false, message: 'Route not found' }));

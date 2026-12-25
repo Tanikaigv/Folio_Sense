@@ -113,3 +113,47 @@ Invalid IDs or fields return 400, absent records 404, and duplicate email confli
 | DELETE | `/api/organizations/:orgId/members/:userId` | Organization owner | Remove that organization's membership; do not delete the account. |
 
 Approval or rejection atomically changes the Pending request in a MongoDB transaction and clears its password hash. Approval creates an active user with the organization for a new applicant, or adds the organization to an existing active account. An owner cannot manage another owner's organization. Member profile fields are account-wide, so edits are visible across all of that user's organizations. MongoDB transactions require Atlas or another transaction-capable deployment. The owner and member book sections are placeholders; no book routes have been added.
+
+## Version 3 — Public book preparation and manual ingestion
+
+### Permanent public-book source and workflow
+
+FolioSense uses Project Gutenberg's catalog metadata. The prepared selection is `research/public-books/gutenberg-candidates.json`; its existing top-level provenance notes are retained, and its `categories` arrays hold the book records. The initial 250 are preliminary English text candidates: their cover references received image responses during preparation, but their ebook contents were not checked and neither cover reuse rights nor category suitability has been cleared. A US public-domain statement does not establish rights elsewhere. Review relevance and cover rights before presenting or redistributing images.
+
+`models/public-book-model.js` stores records in the `publicBooks` collection. The model maps the category key and book fields, preserves the complete original book record in `sourceRecord`, and uses a unique `{ source, sourceId }` index plus a category index. No API or frontend page is added in this version.
+
+**Ingest the existing local selection into MongoDB Atlas:**
+
+```powershell
+npm run import:public-books
+```
+
+`scripts/import-public-books.js` loads dotenv and reads `MONGO_URI`. `scripts/public-book-selection.js` reads only the category arrays, validates all records and duplicate IDs before connecting, and builds `project-gutenberg` records. The importer creates/verifies the model indexes and uses bulk upserts keyed by source and source ID; existing entries are updated and missing ones inserted, with counts printed. It does not remove absent books. A database or partial bulk-write failure is reported; inspect the database before retrying. The structured local JSON and its provenance are not changed by ingestion.
+
+**Discover additional books and append them locally:**
+
+```powershell
+npm run discover:public-books -- --limit-per-category 5
+```
+
+`scripts/discover-public-books.js` requires `MONGO_URI`, reads existing Gutenberg source IDs from `publicBooks`, and passes them to `scripts/discover_public_books.py`. The Python script downloads the official CSV and bulk RDF metadata from Gutenberg's listed `gutenberg.pglaf.org` mirror, excludes IDs already in the database or local selection, and considers records of type `Text` with language exactly `en` in the five supported categories. Subject-based matching creates **candidates**, not editorially approved books.
+
+For each candidate, it requires an RDF statement of public-domain status in the USA, a listed cover reference and text format, an HTTP 200 image response for the cover on the mirror, and a nonempty UTF-8 text prefix (at most 8192 bytes) from the mirror. It spaces these checks at least one second apart. The text check uses the generated `pg<ID>.txt` URL, so books available only at other text paths may be skipped. These checks do not verify the complete ebook, an embedded cover, present-day factual accuracy, reuse rights for the cover, or copyright status outside the USA. New records retain `coverReuseRights: "unverified"` and `categoryRelevance: "candidate_needs_human_review"` and include `textCheck` and `discoveredAt` in the original record.
+
+Discovery appends candidates to the same local JSON only after processing, retains existing records and notes, checks for concurrent changes and replaces the file atomically. It does **not** insert books into MongoDB: review the additions, then run the ingestion command separately. By default it adds at most five books per category and checks at most 100 candidates per run; it may report fewer. Change these bounds with `--limit-per-category` (1–50) and `--max-checks` (1–1000). It queries the database once at startup; a concurrent import can change the database afterward, but the importer’s unique index prevents duplicate source IDs.
+
+Discovery requires Python 3 and `curl` on PATH, network access and temporary disk space for the Gutenberg CSV and RDF archive (roughly 120 MB compressed for the RDF snapshot, plus processing space). To reuse local source files instead of downloading:
+
+```powershell
+npm run discover:public-books -- --csv "C:\Users\Dhanush\Downloads\pg_catalog.csv" --rdf "C:\path\to\rdf-files.tar.bz2" --limit-per-category 5
+```
+
+Neither script runs automatically at server startup. Discovery uses Gutenberg's bulk metadata and mirror; the application should link readers to the book's main Gutenberg page. The model stores metadata and links, not complete ebook files or cover image bytes.
+
+**Checks:** `npm test` runs the Node tests; `python -m unittest discover -s tests -p test_discover_public_books.py` runs the offline discovery tests. Real Atlas and live Gutenberg checks are separate from these mocked tests.
+
+## Version 4 — Read-only public books
+
+- `GET /api/public-books` is available to authenticated active users of all roles. The existing `middleware/auth.js` validates the bearer token and loads the current account; there is no organization restriction.
+- `routes/public-books.js` provides the GET route only. `controllers/public-books-controller.js` reads `publicBooks` from MongoDB, sorts by title, and returns `{ success: true, books: [...] }`. Each book includes `_id`, `title`, `contributors`, `category`, `sourcePage`, and `coverMetadataReference` when present; internal source records are not sent. Responses use `Cache-Control: no-store`.
+- No public-book create, update, or delete endpoints are provided. Ingestion and discovery remain the manual workflows described in Version 3. The frontend loads the full collection on each page visit and filters it locally; this is suitable for the current small selection but may need pagination or server-side search if the catalog grows.
